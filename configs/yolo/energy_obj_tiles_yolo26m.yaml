@@ -1,0 +1,29 @@
+# Ultralytics YOLO26m training config for the tiled energy_obj dataset.
+# Scale-up of the current leader (YOLO26s, mAP@0.5=0.334): medium variant
+# (~22M params) with more epochs and stronger augmentation. mixup + copy_paste
+# specifically target the rare classes (substation has only 7 train boxes) —
+# copy_paste pastes instances to effectively oversample rare objects.
+model: yolo26m.pt
+data: configs/yolo/energy_obj_tiles_ultralytics.yaml
+epochs: 200
+imgsz: 1280
+batch: 8
+device: 0
+project: log/yolo
+name: energy_obj_tiles_yolo26m
+exist_ok: true
+pretrained: true
+seed: 42
+patience: 30
+save: true
+plots: true
+close_mosaic: 15
+cos_lr: true
+mixup: 0.15
+copy_paste: 0.3
+workers: 8
+notes: |
+  Scale-up of the YOLO26s leader: medium backbone, 200 epochs, mixup=0.15 and
+  copy_paste=0.3 for the rare substation class. Same native 1280 resolution and
+  cosine LR. Metric: Ultralytics mAP@0.5 (re-checked later in YOLOTxtMetric via
+  scripts/eval_yolo_metric.py).
