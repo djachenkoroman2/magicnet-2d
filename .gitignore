@@ -17,3 +17,6 @@ log/*
 
 outputs/*
 !outputs/.gitkeep
+
+raw/*
+!raw/.gitkeep

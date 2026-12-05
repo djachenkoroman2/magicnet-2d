@@ -1,0 +1,29 @@
+# Ultralytics YOLO26s training config for the 2-class tiled energy_obj dataset
+# (all support classes merged into `support`). Same recipe as
+# energy_obj_tiles_3cls_yolo26s.yaml — imgsz=1280, mosaic + close_mosaic in the
+# last 10 epochs, cosine LR. Tests whether merging supports 0,4 into the support
+# class lifts the recall of the low-voltage poles that were systematically
+# missed as background at the 3-class baseline.
+model: yolo26s.pt
+data: configs/yolo/energy_obj_tiles_2cls_ultralytics.yaml
+epochs: 100
+imgsz: 1280
+batch: 8
+device: 0
+project: log/yolo
+name: energy_obj_tiles_2cls_yolo26s
+exist_ok: true
+pretrained: true
+seed: 42
+patience: 20
+save: true
+plots: true
+close_mosaic: 10
+cos_lr: true
+workers: 8
+notes: |
+  2-class run: supports 0,4 + supports 10-35 merged into `support` (substation
+  already removed). Same recipe as energy_obj_tiles_3cls_yolo26s.yaml. The
+  support class AP should be compared against the 3-class support AP to see
+  whether the 0.4 kV poles get pulled in. Metric: Ultralytics mAP@0.5
+  (re-checked in YOLOTxtMetric via scripts/eval_yolo_metric.py).

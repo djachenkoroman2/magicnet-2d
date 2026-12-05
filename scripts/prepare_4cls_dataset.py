@@ -15,6 +15,8 @@ from pathlib import Path
 # source class id -> target class id (None = drop)
 REMAP = {0: None, 1: 0, 2: 1, 3: 2, 4: 3}
 
+TARGET_CLASSES = ("supports 0,4", "supports 10", "supports 35", "transformer")
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -24,12 +26,24 @@ def main() -> int:
     parser.add_argument(
         "--dst", default="data/energy_obj_tiles_4cls", help="Destination dataset root."
     )
+    parser.add_argument(
+        "--force", action="store_true", help="Remove the destination first (clean rebuild)."
+    )
     args = parser.parse_args()
 
     src = Path(args.src).resolve()
     dst = Path(args.dst).resolve()
     splits = ("train", "val", "test")
 
+    if args.force and dst.exists():
+        import shutil
+
+        shutil.rmtree(dst)
+    dst.mkdir(parents=True, exist_ok=True)
+
+    total_images = 0
+    total_kept = 0
+    total_dropped = 0
     for split in splits:
         src_img = src / "images" / split
         src_lbl = src / "labels" / split
@@ -68,8 +82,13 @@ def main() -> int:
                     kept += 1
             (dst_lbl / rel.with_suffix(".txt")).write_text("\n".join(out_lines) + ("\n" if out_lines else ""), encoding="utf-8")
 
+        total_images += len(image_files)
+        total_kept += kept
+        total_dropped += dropped
         print(f"{split}: images={len(image_files)}  kept={kept}  dropped_substation={dropped}")
 
+    (dst / "classes.txt").write_text("\n".join(TARGET_CLASSES) + "\n", encoding="utf-8")
+    print(f"Total: images={total_images}  kept_boxes={total_kept}  dropped_substation={total_dropped}")
     print(f"Done: {dst}")
     return 0
 

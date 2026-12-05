@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import random
@@ -16,6 +17,7 @@ IMAGE_SUFFIXES = {".bmp", ".jpeg", ".jpg", ".png", ".webp"}
 GEO_SUFFIXES = (".jgw", ".prj")
 UUID_LABEL_RE = re.compile(r"^[0-9a-fA-F]{8}-(?P<image_stem>.+)$")
 MANAGED_OUTPUT_NAMES = ("images", "labels", "geo", "README.md", "metadata.json", "classes.txt")
+EXPORT_JUNK_SUFFIXES = (".kml", ".shp", ".dbf", ".err", ".bak", ".dwg")
 
 
 @dataclass(frozen=True)
@@ -217,6 +219,151 @@ def build_class_config(categories_by_id: dict[int, str], used_class_ids: set[int
         classes=tuple(categories_by_id[class_id] for class_id in selected_ids),
         class_id_map=tuple(selected_ids) if selected_ids != list(range(len(selected_ids))) else None,
     )
+
+
+def remap_label_class_ids(label_path: Path, id_map: dict[int, int]) -> int:
+    """Rewrite the class id (first token) of every YOLO annotation line in-place.
+
+    Returns the number of annotation rows rewritten. Raises on any class id not
+    present in `id_map`.
+    """
+    lines = label_path.read_text(encoding="utf-8").splitlines()
+    rewritten: list[str] = []
+    for line_number, raw_line in enumerate(lines, start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) != 5:
+            raise ValueError(f"Invalid YOLO annotation at {label_path}:{line_number}: {raw_line!r}.")
+        try:
+            source_id = int(float(parts[0]))
+        except ValueError as exc:
+            raise ValueError(f"Invalid class id at {label_path}:{line_number}: {parts[0]!r}.") from exc
+        if source_id not in id_map:
+            raise ValueError(
+                f"Class id {source_id} at {label_path}:{line_number} is not in the remap table."
+            )
+        parts[0] = str(id_map[source_id])
+        rewritten.append(" ".join(parts))
+    label_path.write_text("\n".join(rewritten) + ("\n" if rewritten else ""), encoding="utf-8")
+    return len(rewritten)
+
+
+def normalize_export_classes(project_dir: Path, target_classes: Sequence[str]) -> dict[str, object]:
+    """Rewrite a Label Studio YOLO export to use `target_classes` ids by name.
+
+    Reads the project categories from `notes.json` (falling back to
+    `classes.txt`), maps each source class by its name to the corresponding id
+    in `target_classes`, rewrites `notes.json`/`classes.txt` to the target
+    scheme, and shifts every label file's class ids in-place.
+
+    The name-based mapping makes the operation idempotent: re-running it on an
+    already-normalized export is a no-op for annotations.
+    """
+    categories_by_id = read_project_categories(project_dir)
+    target_index = {name: class_id for class_id, name in enumerate(target_classes)}
+    unknown = sorted({name for name in categories_by_id.values() if name not in target_index})
+    if unknown:
+        raise ValueError(
+            f"Source classes not present in target classes: {', '.join(unknown)}. "
+            f"target_classes={list(target_classes)}."
+        )
+
+    id_map = {source_id: target_index[name] for source_id, name in categories_by_id.items()}
+
+    notes_path = project_dir / "notes.json"
+    if notes_path.exists():
+        raw = json.loads(notes_path.read_text(encoding="utf-8"))
+        raw["categories"] = [
+            {"id": class_id, "name": name} for class_id, name in enumerate(target_classes)
+        ]
+        notes_path.write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
+    (project_dir / "classes.txt").write_text(
+        "\n".join(target_classes) + "\n", encoding="utf-8"
+    )
+
+    labels_dir = project_dir / "labels"
+    rewritten_rows = 0
+    changed_files = 0
+    if labels_dir.is_dir():
+        for label_path in sorted(labels_dir.glob("*.txt")):
+            rows = remap_label_class_ids(label_path, id_map)
+            rewritten_rows += rows
+            if rows:
+                changed_files += 1
+
+    return {
+        "project_dir": str(project_dir),
+        "source_classes": {class_id: name for class_id, name in categories_by_id.items()},
+        "target_classes": list(target_classes),
+        "id_map": id_map,
+        "changed_files": changed_files,
+        "rewritten_rows": rewritten_rows,
+    }
+
+
+def _is_copy_stem(stem: str) -> bool:
+    """True when a file stem looks like a copy (e.g. `name — копия`, `name copy`)."""
+    lowered = stem.lower()
+    return any(marker in lowered for marker in ("копия", "copy", "(1)", "(2)"))
+
+
+def find_duplicate_images(images_dir: Path) -> list[Path]:
+    """Return image paths that are byte-identical duplicates (all but one kept).
+
+    For each group of identical files the keeper is chosen by preferring a
+    non-copy stem (no `копия`/`copy` marker) and then the lexicographically
+    smallest name, so `TURP-0-14.jpg` wins over `TURP-0-14 — копия.jpg`.
+    """
+    image_paths = sorted(
+        path for path in images_dir.iterdir()
+        if path.is_file() and path.suffix.lower() in IMAGE_SUFFIXES
+    )
+    by_digest: dict[str, list[Path]] = {}
+    for image_path in image_paths:
+        digest = hashlib.md5(image_path.read_bytes()).hexdigest()
+        by_digest.setdefault(digest, []).append(image_path)
+
+    duplicates: list[Path] = []
+    for paths in by_digest.values():
+        if len(paths) == 1:
+            continue
+        keeper = min(paths, key=lambda path: (_is_copy_stem(path.stem), path.name))
+        duplicates.extend(path for path in paths if path != keeper)
+    return sorted(duplicates, key=lambda path: path.name)
+
+
+def remove_duplicate_images(images_dir: Path) -> list[Path]:
+    """Remove byte-identical duplicate images, keeping one per group.
+
+    Returns the paths that were removed. See `find_duplicate_images` for the
+    keeper selection rule.
+    """
+    removed = find_duplicate_images(images_dir)
+    for path in removed:
+        path.unlink()
+    return removed
+
+
+
+def remove_export_junk(project_dir: Path) -> list[Path]:
+    """Remove non-image, non-geo helper files (schemes, CAD, GIS sidecars).
+
+    These sit inside `images/` alongside the real tiles and would otherwise be
+    picked up as stray files. Only files with the known junk suffixes are
+    removed; images (`.jpg`/`.jpeg`/`.png`/`.bmp`/`.webp`) and geo world/proj
+    files (`.jgw`/`.prj`) are kept.
+    """
+    images_dir = project_dir / "images"
+    removed: list[Path] = []
+    if not images_dir.is_dir():
+        return removed
+    for path in sorted(images_dir.iterdir()):
+        if path.is_file() and path.suffix.lower() in EXPORT_JUNK_SUFFIXES:
+            path.unlink()
+            removed.append(path)
+    return removed
 
 
 def discover_energy_items(

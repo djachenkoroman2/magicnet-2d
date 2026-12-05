@@ -1,0 +1,9 @@
+# 2-class tiled energy_obj dataset (all supports merged into `support`).
+# See scripts/prepare_2cls_dataset.py.
+path: ../../data/energy_obj_tiles_2cls
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: support
+  1: transformer

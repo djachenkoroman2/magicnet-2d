@@ -15,9 +15,11 @@ from magicnet_2d.energy_dataset import (
     build_class_config,
     build_energy_dataset_plan,
     discover_energy_items,
+    normalize_export_classes,
     normalize_label_stem,
     prepare_energy_dataset,
     prune_empty_label_items,
+    remove_duplicate_images,
     split_items,
 )
 
@@ -288,6 +290,87 @@ class EnergyDatasetTests(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual({name: len(items) for name, items in first.items()}, {"train": 6, "val": 2, "test": 2})
         self.assertEqual(sorted(item for items in first.values() for item in items), list(range(10)))
+
+    def test_normalize_export_classes_remaps_by_name(self) -> None:
+        target_classes = ["substation", "supports 0,4", "supports 10", "supports 35", "transformer"]
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            project_dir = Path(tmp_dir) / "project-a"
+            images_dir = project_dir / "images"
+            labels_dir = project_dir / "labels"
+            images_dir.mkdir(parents=True)
+            labels_dir.mkdir()
+            _write_notes(project_dir, {0: "supports 0,4", 1: "supports 10", 2: "supports 35", 3: "transformer"})
+            (images_dir / "Tile-0-0.jpg").write_bytes(b"fake")
+            (labels_dir / "deadbeef-Tile-0-0.txt").write_text(
+                "3 0.5 0.5 0.2 0.2\n1 0.1 0.1 0.1 0.1\n",
+                encoding="utf-8",
+            )
+
+            summary = normalize_export_classes(project_dir, target_classes)
+
+            self.assertEqual(summary["id_map"], {0: 1, 1: 2, 2: 3, 3: 4})
+            self.assertEqual(summary["changed_files"], 1)
+            self.assertEqual(summary["rewritten_rows"], 2)
+            self.assertEqual(
+                (labels_dir / "deadbeef-Tile-0-0.txt").read_text(encoding="utf-8"),
+                "4 0.5 0.5 0.2 0.2\n2 0.1 0.1 0.1 0.1\n",
+            )
+            categories = json.loads((project_dir / "notes.json").read_text(encoding="utf-8"))["categories"]
+            self.assertEqual(
+                [entry["name"] for entry in categories],
+                ["substation", "supports 0,4", "supports 10", "supports 35", "transformer"],
+            )
+            self.assertEqual(
+                (project_dir / "classes.txt").read_text(encoding="utf-8").splitlines(),
+                ["substation", "supports 0,4", "supports 10", "supports 35", "transformer"],
+            )
+
+    def test_normalize_export_classes_rejects_unknown_class(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            project_dir = Path(tmp_dir) / "project-a"
+            images_dir = project_dir / "images"
+            images_dir.mkdir(parents=True)
+            _write_notes(project_dir, {0: "unknown-class"})
+            (images_dir / "Tile-0-0.jpg").write_bytes(b"fake")
+
+            with self.assertRaisesRegex(ValueError, "unknown-class"):
+                normalize_export_classes(project_dir, ["substation", "support"])
+
+    def test_normalize_export_classes_is_idempotent(self) -> None:
+        target_classes = ["substation", "supports 0,4", "supports 10", "supports 35", "transformer"]
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            project_dir = Path(tmp_dir) / "project-a"
+            images_dir = project_dir / "images"
+            labels_dir = project_dir / "labels"
+            images_dir.mkdir(parents=True)
+            labels_dir.mkdir()
+            _write_notes(project_dir, {0: "supports 0,4", 1: "supports 10", 2: "supports 35", 3: "transformer"})
+            (images_dir / "Tile-0-0.jpg").write_bytes(b"fake")
+            label_path = labels_dir / "deadbeef-Tile-0-0.txt"
+            label_path.write_text("3 0.5 0.5 0.2 0.2\n", encoding="utf-8")
+
+            normalize_export_classes(project_dir, target_classes)
+            second = normalize_export_classes(project_dir, target_classes)
+
+            self.assertEqual(second["id_map"], {0: 0, 1: 1, 2: 2, 3: 3, 4: 4})
+            self.assertEqual(label_path.read_text(encoding="utf-8"), "4 0.5 0.5 0.2 0.2\n")
+
+    def test_remove_duplicate_images_keeps_first_by_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            images_dir = Path(tmp_dir) / "images"
+            images_dir.mkdir()
+            (images_dir / "Tile-0-0.jpg").write_bytes(b"same-bytes")
+            (images_dir / "Tile-0-0 — копия.jpg").write_bytes(b"same-bytes")
+            (images_dir / "Tile-0-1.jpg").write_bytes(b"other-bytes")
+
+            removed = remove_duplicate_images(images_dir)
+
+            self.assertEqual([path.name for path in removed], ["Tile-0-0 — копия.jpg"])
+            self.assertTrue((images_dir / "Tile-0-0.jpg").exists())
+            self.assertTrue((images_dir / "Tile-0-1.jpg").exists())
+            self.assertFalse((images_dir / "Tile-0-0 — копия.jpg").exists())
 
 
 if __name__ == "__main__":

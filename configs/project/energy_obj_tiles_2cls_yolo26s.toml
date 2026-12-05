@@ -1,15 +1,14 @@
-# Eval-only project config for the 4-class tiled energy_obj variant
-# (substation removed). Used by scripts/eval_yolo_metric.py to map class ids
-# (0..3) and locate the val split for the A/B arm
-# energy_obj_tiles_4cls_yolo26m. Classes order matches
-# scripts/prepare_4cls_dataset.py (1..4 reindexed to 0..3).
+# Eval-only project config for the 2-class tiled energy_obj variant
+# (all supports merged into `support`). Used by scripts/eval_yolo_metric.py to
+# map class ids (0..1) and locate the val split. Classes order matches
+# scripts/prepare_2cls_dataset.py.
 
 [project]
 name = "magicnet-2d"
-run_name = "energy_obj_tiles_4cls_yolo26m"
+run_name = "energy_obj_tiles_2cls_yolo26s"
 
 [paths]
-data_root = "data/energy_obj_tiles_4cls"
+data_root = "data/energy_obj_tiles_2cls"
 log_root = "log"
 checkpoint_root = "checkpoints"
 output_root = "outputs"
@@ -23,9 +22,7 @@ disable_pretrained = false
 type = "YOLOTxtDataset"
 filter_empty_gt = false
 classes = [
-  "supports 0,4",
-  "supports 10",
-  "supports 35",
+  "support",
   "transformer",
 ]
 
@@ -45,7 +42,7 @@ img_prefix = "images/test"
 seed = 42
 validate = true
 amp = false
-max_epochs = 200
+max_epochs = 100
 batch_size = 8
 num_workers = 8
 checkpoint_interval = 1

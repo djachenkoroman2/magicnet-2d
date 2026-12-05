@@ -63,19 +63,20 @@ project-N-at-<дата>-<хеш>/
 └── notes.json  # категории (id, name) + служебная информация
 ```
 
-Сборщик требует, чтобы все смерженные проекты имели одинаковый набор классов (`notes.json`/`classes.txt`), иначе сборка падает.
+Сборщик требует, чтобы все смерженные проекты имели одинаковый набор классов (`notes.json`/`classes.txt`), иначе сборка падает. Экспорты, размеченные не по полному набору классов (например, 4-классные без `substation`), приводятся к целевому набору скриптом `scripts/normalize_energy_export.py` (маппинг по имени класса, сдвиг id).
 
 ## Пайплайн разметки
 
 ```text
 исходные ортотайлы (с .jgw/.prj)
   → импорт в Label Studio
-  → ручная разметка боксами по 5 классам
+  → ручная разметка боксами по классам
   → экспорт проекта в формате YOLO (zip)
-  → распаковка в data/raw_part2/extracted
+  → распаковка в data/raw_partN/extracted/<project>/
+  → scripts/normalize_energy_export.py          (маппинг классов по имени, дедупликация, чистка схем)
   → scripts/prepare_energy_dataset.py --merge   (мерж в датасет)
   → scripts/prune_unlabeled.py                  (не размеченное → в пул)
-  ← пул data/energy_obj_unlabeled → доразметка → снова --merge
+  ← пул data/energy_obj_unlabeled → доразметка → снова normalize → --merge
 ```
 
 ### Мерж
